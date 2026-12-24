@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Tortuga Runner - Navidad</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body {
+      background: #1a2a3a;
+      color: #fff;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      overflow: hidden;
+      touch-action: none;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      background: linear-gradient(to bottom, #87CEEB 0%, #E0F6FF 40%, #555 40%, #333 100%);
+      box-shadow: 0 0 20px rgba(0,0,0,0.5);
+    }
+    #ui {
+      position: absolute;
+      top: 15px;
+      left: 15px;
+      right: 15px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 16px;
+      font-weight: bold;
+      text-shadow: 2px 2px 4px rgba(0,0,0,0.7);
+      z-index: 5;
+    }
+    #muteBtn {
+      background: rgba(0,0,0,0.5);
+      border: 1px solid #fff;
+      color: #fff;
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    #overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0, 0, 0, 0.75);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 25px;
+      z-index: 10;
+    }
+    h1 { font-size: 28px; margin-bottom: 15px; color: #ffdd57; }
+    p { font-size: 20px; margin-bottom: 25px; line-height: 1.4; max-width: 320px; }
+    .main-btn {
+      padding: 15px 30px;
+      font-size: 18px;
+      font-weight: bold;
+      color: #fff;
+      background: #2ecc71;
+      border: none;
+      border-radius: 30px;
+      cursor: pointer;
+      box-shadow: 0 5px 15px rgba(46, 204, 113, 0.4);
+      transition: transform 0.1s;
+    }
+    .main-btn:active { transform: scale(0.95); }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+
+  <div id="ui">
+    <span id="levelDisplay">Nivel: 1 / 5</span>
+    <button id="muteBtn">🔊 Música</button>
+    <span id="progressDisplay">Tiempo: 10.0s</span>
+  </div>
+
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="overlay">
+    <h1 id="overlayTitle">🐢 Tortuga Runner</h1>
+    <p id="overlayText">Desliza a los lados para cambiar de carril y hacia arriba para saltar obstáculos.</p>
+    <button id="actionBtn" class="main-btn">¡Jugar!</button>
+  </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const levelDisplay = document.getElementById('levelDisplay');
+const progressDisplay = document.getElementById('progressDisplay');
+const overlay = document.getElementById('overlay');
+const overlayTitle = document.getElementById('overlayTitle');
+const overlayText = document.getElementById('overlayText');
+const actionBtn = document.getElementById('actionBtn');
+const muteBtn = document.getElementById('muteBtn');
+
+// --- SISTEMA DE AUDIO NAVIDEÑO ---
+let audioCtx = null;
+let isMuted = false;
+let musicTimer = null;
+let noteIndex = 0;
+
+function initAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+}
+
+function playTone(freq, duration, type = 'sine', volume = 0.08) {
+  if (isMuted || !audioCtx || freq <= 0) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+const N = {
+  C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.00, A4: 440.00, B4: 493.88,
+  C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, R: 0
+};
+
+const jingleBells = [
+  [N.E4, 0.22], [N.E4, 0.22], [N.E4, 0.44],
+  [N.E4, 0.22], [N.E4, 0.22], [N.E4, 0.44],
+  [N.E4, 0.22], [N.G4, 0.22], [N.C4, 0.3], [N.D4, 0.15], [N.E4, 0.7],
+  [N.F4, 0.22], [N.F4, 0.22], [N.F4, 0.3], [N.F4, 0.15],
+  [N.F4, 0.22], [N.E4, 0.22], [N.E4, 0.22], [N.E4, 0.15], [N.E4, 0.15],
+  [N.E4, 0.22], [N.D4, 0.22], [N.D4, 0.22], [N.E4, 0.22], [N.D4, 0.44], [N.G4, 0.44]
+];
+
+const silentNight = [
+  [N.G4, 0.45], [N.A4, 0.2], [N.G4, 0.35], [N.E4, 0.8],
+  [N.G4, 0.45], [N.A4, 0.2], [N.G4, 0.35], [N.E4, 0.8],
+  [N.D5, 0.6], [N.D5, 0.3], [N.B4, 0.8],
+  [N.C5, 0.6], [N.C5, 0.3], [N.G4, 0.8]
+];
+
+function startMusic(melody, waveType = 'triangle', vol = 0.07) {
+  stopMusic();
+  noteIndex = 0;
+  function nextNote() {
+    if (isMuted) {
+      musicTimer = setTimeout(nextNote, 400);
+      return;
+    }
+    const [freq, dur] = melody[noteIndex];
+    playTone(freq, dur * 1.1, waveType, vol);
+    noteIndex = (noteIndex + 1) % melody.length;
+    musicTimer = setTimeout(nextNote, dur * 1000);
+  }
+  nextNote();
+}
+
+function stopMusic() {
+  if (musicTimer) clearTimeout(musicTimer);
+}
+
+function sfxJump() { playTone(350, 0.15, 'sine', 0.1); setTimeout(() => playTone(520, 0.18, 'sine', 0.1), 60); }
+function sfxCrash() { playTone(160, 0.25, 'sawtooth', 0.12); setTimeout(() => playTone(110, 0.35, 'sawtooth', 0.12), 120); }
+function sfxWinLevel() {
+  [N.C5, N.E5, N.G5].forEach((f, i) => setTimeout(() => playTone(f, 0.25, 'triangle', 0.1), i * 110));
+}
+
+muteBtn.addEventListener('click', () => {
+  initAudio();
+  isMuted = !isMuted;
+  muteBtn.textContent = isMuted ? '🔇 Silencio' : '🔊 Música';
+});
+function resize() {
+  canvas.width = Math.min(window.innerWidth, 450);
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+const LEVEL_DURATION = 10000; // 10 segundos exactos por nivel
+
+const levels = [
+  { speed: 5.5, spawnRate: 85, phrase: "🌟 ¡Gran comienzo! Cada pequeño paso te acerca a tus metas." },
+  { speed: 7.0, spawnRate: 72, phrase: "🚀 ¡Sigue así! La constancia convierte lo imposible en realidad." },
+  { speed: 8.5, spawnRate: 62, phrase: "💪 ¡Eres imparable! Superar obstáculos te hace cada día más fuerte." },
+  { speed: 10.0, spawnRate: 52, phrase: "✨ ¡Casi llegas! Nunca dejes de creer en todo lo que puedes lograr." },
+  { speed: 11.5, spawnRate: 45, phrase: "Feliz navidad Anilsa" }
+];
+
+let currentLevel = 0;
+let gameState = 'START';
+let levelStartTime = 0;
+let frameCount = 0;
+let obstacles = [];
+let snow = [];
+
+const player = {
+  lane: 1,
+  x: 0,
+  y: 0,
+  z: 0,
+  vz: 0,
+  isJumping: false
+};
+
+for (let i = 0; i < 40; i++) {
+  snow.push({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    r: Math.random() * 3 + 1,
+    s: Math.random() * 1.5 + 0.5
+  });
+}
+
+let touchStartX = 0;
+let touchStartY = 0;
+
+window.addEventListener('touchstart', e => {
+  touchStartX = e.changedTouches[0].screenX;
+  touchStartY = e.changedTouches[0].screenY;
+});
+
+window.addEventListener('touchend', e => {
+  if (gameState !== 'PLAYING') return;
+  let dx = e.changedTouches[0].screenX - touchStartX;
+  let dy = e.changedTouches[0].screenY - touchStartY;
+
+  if (Math.abs(dx) > Math.abs(dy)) {
+    if (dx > 30 && player.lane < 2) player.lane++;
+    else if (dx < -30 && player.lane > 0) player.lane--;
+  } else {
+    if (dy < -30 && !player.isJumping) {
+      player.vz = 13;
+      player.isJumping = true;
+      sfxJump();
+    }
+  }
+});
+
+window.addEventListener('keydown', e => {
+  if (gameState !== 'PLAYING') return;
+  if (e.key === 'ArrowLeft' && player.lane > 0) player.lane--;
+  if (e.key === 'ArrowRight' && player.lane < 2) player.lane++;
+  if ((e.key === 'ArrowUp' || e.key === ' ') && !player.isJumping) {
+    player.vz = 13;
+    player.isJumping = true;
+    sfxJump();
+  }
+});
+
+actionBtn.addEventListener('click', () => {
+  initAudio();
+  if (gameState === 'START' || gameState === 'GAME_OVER') {
+    startLevel(currentLevel);
+  } else if (gameState === 'LEVEL_END') {
+    currentLevel++;
+    startLevel(currentLevel);
+  } else if (gameState === 'FINAL_WIN') {
+    currentLevel = 0;
+    startLevel(0);
+  }
+});
+
+function startLevel(lvlIndex) {
+  currentLevel = lvlIndex;
+  levelStartTime = performance.now();
+  obstacles = [];
+  player.lane = 1;
+  player.z = 0;
+  player.vz = 0;
+  player.isJumping = false;
+  gameState = 'PLAYING';
+  overlay.classList.add('hidden');
+  levelDisplay.textContent = `Nivel: ${currentLevel + 1} / 5`;
+  startMusic(jingleBells, 'triangle', 0.07);
+}
+
+function getLaneX(lane, progressY) {
+  const horizonY = canvas.height * 0.4;
+  const centerX = canvas.width / 2;
+  const bottomWidth = canvas.width * 0.85;
+  const topWidth = canvas.width * 0.15;
+
+  const currentWidth = topWidth + (bottomWidth - topWidth) * progressY;
+  const laneOffset = (lane - 1) * (currentWidth / 3);
+  return centerX + laneOffset;
+}
+
+function drawRoad() {
+  const horizonY = canvas.height * 0.4;
+  const centerX = canvas.width / 2;
+  const bottomWidth = canvas.width * 0.95;
+  const topWidth = canvas.width * 0.18;
+
+  ctx.fillStyle = '#1b3b5a';
+  ctx.fillRect(0, 0, canvas.width, horizonY);
+
+  ctx.fillStyle = '#e8f4f8';
+  ctx.fillRect(0, horizonY, canvas.width, canvas.height - horizonY);
+
+  ctx.fillStyle = '#34495e';
+  ctx.beginPath();
+  ctx.moveTo(centerX - topWidth / 2, horizonY);
+  ctx.lineTo(centerX + topWidth / 2, horizonY);
+  ctx.lineTo(centerX + bottomWidth / 2, canvas.height);
+  ctx.lineTo(centerX - bottomWidth / 2, canvas.height);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+  ctx.lineWidth = 3;
+  [-0.5, 0.5].forEach(offset => {
+    ctx.beginPath();
+    ctx.moveTo(centerX + (topWidth / 3) * offset, horizonY);
+    ctx.lineTo(centerX + (bottomWidth / 3) * offset, canvas.height);
+    ctx.stroke();
+  });
+}
+
+function drawTurtle(x, y, scale, isFinalScene = false) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = '#2ecc71';
+  ctx.beginPath(); ctx.arc(-18, 12, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(18, 12, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(-15, -10, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(15, -10, 7, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = '#1e8449';
+  ctx.beginPath();
+  ctx.arc(0, 0, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#145a32';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 12, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const headY = isFinalScene ? -26 : -24;
+  ctx.fillStyle = '#2ecc71';
+  ctx.beginPath();
+  ctx.arc(0, headY, 11, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.arc(-4, headY - 2, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(4, headY - 2, 2, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = '#e74c3c';
+  ctx.beginPath();
+  ctx.moveTo(-10, headY - 6);
+  ctx.lineTo(10, headY - 6);
+  ctx.lineTo(2, headY - 24);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-11, headY - 8, 22, 4);
+  ctx.beginPath(); ctx.arc(2, headY - 24, 3.5, 0, Math.PI * 2); ctx.fill();
+
+  ctx.restore();
+}
+function drawObstacle(obs) {
+  const horizonY = canvas.height * 0.4;
+  const currentY = horizonY + (canvas.height - horizonY) * obs.progress;
+  const currentX = getLaneX(obs.lane, obs.progress);
+  const scale = 0.25 + obs.progress * 0.95;
+
+  ctx.save();
+  ctx.translate(currentX, currentY);
+  ctx.scale(scale, scale);
+
+  if (obs.type === 'ROCK') {
+    ctx.fillStyle = '#7f8c8d';
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(0, -8, 16, Math.PI, 0);
+    ctx.fill();
+  } else {
+    ctx.fillStyle = '#c0392b';
+    ctx.fillRect(-20, -45, 40, 45);
+    ctx.fillStyle = '#f1c40f';
+    ctx.fillRect(-4, -45, 8, 45);
+    ctx.fillRect(-20, -26, 40, 8);
+  }
+
+  ctx.restore();
+}
+
+function drawSnow() {
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+  snow.forEach(p => {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+    ctx.fill();
+    p.y += p.s;
+    if (p.y > canvas.height) {
+      p.y = 0;
+      p.x = Math.random() * canvas.width;
+    }
+  });
+}
+
+function drawFinalScene() {
+  ctx.fillStyle = '#0f2027';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  drawSnow();
+
+  const cx = canvas.width / 2;
+  const cy = canvas.height * 0.48;
+
+  drawTurtle(cx, cy + 50, 2.6, true);
+
+  const bannerW = Math.min(canvas.width * 0.88, 360);
+  const bannerH = 120;
+  const bx = cx - bannerW / 2;
+  const by = cy - 45;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.fillRect(bx + 6, by + 6, bannerW, bannerH);
+
+  ctx.fillStyle = '#fffdf5';
+  ctx.strokeStyle = '#d35400';
+  ctx.lineWidth = 6;
+  ctx.fillRect(bx, by, bannerW, bannerH);
+  ctx.strokeRect(bx, by, bannerW, bannerH);
+
+  ctx.strokeStyle = '#27ae60';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(bx + 8, by + 8, bannerW - 16, bannerH - 16);
+
+  ctx.fillStyle = '#2ecc71';
+  ctx.beginPath(); ctx.arc(bx, by + bannerH / 2, 16, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(bx + bannerW, by + bannerH / 2, 16, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = '#c0392b';
+  ctx.font = 'bold 26px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🎄 Feliz navidad Anilsa 🎄', cx, by + bannerH / 2);
+}
+
+function update() {
+  if (gameState !== 'PLAYING') return;
+
+  const lvl = levels[currentLevel];
+  frameCount++;
+
+  const elapsed = performance.now() - levelStartTime;
+  const remaining = Math.max(0, (LEVEL_DURATION - elapsed) / 1000);
+  progressDisplay.textContent = `Tiempo: ${remaining.toFixed(1)}s`;
+
+  if (player.isJumping) {
+    player.z += player.vz;
+    player.vz -= 0.75;
+    if (player.z <= 0) {
+      player.z = 0;
+      player.vz = 0;
+      player.isJumping = false;
+    }
+  }
+
+  if (frameCount % lvl.spawnRate === 0) {
+    const lane = Math.floor(Math.random() * 3);
+    const type = Math.random() > 0.45 ? 'ROCK' : 'GIFT';
+    obstacles.push({ lane, progress: 0, type });
+  }
+
+  const speedFactor = lvl.speed * 0.0016;
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    let obs = obstacles[i];
+    obs.progress += speedFactor * (0.4 + obs.progress * 1.4);
+
+    if (obs.progress > 0.82 && obs.progress < 0.92 && obs.lane === player.lane) {
+      if (obs.type === 'ROCK' && player.z > 35) {
+      } else {
+        stopMusic();
+        sfxCrash();
+        gameState = 'GAME_OVER';
+        overlayTitle.textContent = '💥 ¡Ups! Chocaste';
+        overlayText.textContent = 'Inténtalo de nuevo, ¡tú puedes lograrlo!';
+        actionBtn.textContent = 'Reintentar Nivel';
+        overlay.classList.remove('hidden');
+        return;
+      }
+    }
+
+    if (obs.progress > 1.1) {
+      obstacles.splice(i, 1);
+    }
+  }
+
+  if (elapsed >= LEVEL_DURATION) {
+    if (currentLevel < 4) {
+      stopMusic();
+      sfxWinLevel();
+      gameState = 'LEVEL_END';
+      overlayTitle.textContent = `🎉 ¡Nivel ${currentLevel + 1} Completado!`;
+      overlayText.textContent = lvl.phrase;
+      actionBtn.textContent = 'Siguiente Nivel ➡️';
+      overlay.classList.remove('hidden');
+    } else {
+      gameState = 'FINAL_WIN';
+      startMusic(silentNight, 'sine', 0.09);
+      overlay.classList.remove('hidden');
+      overlay.style.background = 'transparent';
+      overlay.style.justifyContent = 'flex-end';
+      overlayTitle.textContent = '';
+      overlayText.textContent = '';
+      actionBtn.textContent = 'Volver a jugar 🔄';
+    }
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (gameState === 'FINAL_WIN') {
+    drawFinalScene();
+    return;
+  } else {
+    overlay.style.background = 'rgba(0, 0, 0, 0.75)';
+    overlay.style.justifyContent = 'center';
+  }
+
+  drawRoad();
+
+  obstacles.sort((a, b) => a.progress - b.progress);
+  obstacles.forEach(drawObstacle);
+
+  const playerBaseY = canvas.height * 0.86;
+  const targetX = getLaneX(player.lane, 0.88);
+  player.x += (targetX - player.x) * 0.25;
+
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath();
+  ctx.ellipse(player.x, playerBaseY + 15, 22, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  drawTurtle(player.x, playerBaseY - player.z, 1.15);
+  drawSnow();
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+player.x = getLaneX(1, 0.88);
+loop();
+</script>
+</body>
+</html>
